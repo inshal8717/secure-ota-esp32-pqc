@@ -1,0 +1,251 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\usepackage{balance}
+\usepackage{textcomp}
+\graphicspath{{figures/}}
+
+\title{Post-Quantum Authenticated Firmware Updates for the ESP32 Using ML-KEM, ML-DSA, AES-GCM and Ascon-AEAD128}
+
+% TODO: replace the university and e-mail placeholders below before submitting.
+\author{
+\IEEEauthorblockN{Inshal Ahmed Syed (1092093)}
+\IEEEauthorblockA{CEN 455, Fundamentals of Security of Embedded Systems\\
+{[University name]}\\
+{[e-mail address]}}
+\and
+\IEEEauthorblockN{Abdulrahman Al Ameri (1089525)}
+\IEEEauthorblockA{CEN 455, Fundamentals of Security of Embedded Systems\\
+{[University name]}\\
+{[e-mail address]}}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Over-the-air (OTA) firmware updates are a convenient way to patch deployed devices, but an update channel that is not protected lets an attacker read the firmware, replace it, replay an old version or corrupt it in transit. We built a post-quantum secure OTA prototype for the ESP32. The device authenticates the update server and a signed manifest with ML-DSA-44, agrees on a session key with ML-KEM-512 and HKDF-SHA-256, and receives the image as authenticated ciphertext using either AES-256-GCM or Ascon-AEAD128, chosen by a signed cipher byte. An NVS-backed counter stops downgrades. We repeated the four attacks that succeeded against our unprotected Phase 2 system (eavesdropping, malicious firmware, rollback and tampering) against the final build on real hardware, and none of them changed the running firmware. Averaged over five full updates of a 1{,}064{,}352-byte image, the board decrypted the image in 653.1\,ms with AES-GCM and 829.8\,ms with Ascon, and the whole update took 6.49\,s and 8.10\,s respectively. About 1.4\,s of the Ascon figure is our Python server encrypting the image, not the board.
+\end{abstract}
+
+\begin{IEEEkeywords}
+ESP32, secure OTA, post-quantum cryptography, ML-KEM, ML-DSA, AES-GCM, Ascon, anti-rollback
+\end{IEEEkeywords}
+
+\section{Introduction}
+An embedded device that can be updated over the network has to trust whatever arrives on that network. In Phase 2 of this course project we built an ESP32 that polled a plain HTTP server and flashed whatever it was given. It was easy to break: we read the firmware in a packet capture, made the board run a binary that printed ``HACKED BY ATTACKER!!'', pushed it back to an older version, and bricked it by deleting ten bytes from the image.
+
+This paper describes the secure replacement. Its goals were to stop those four attacks, to use algorithms that remain safe against a future quantum computer, to let the update use either a standard hardware-friendly cipher (AES-GCM) or a lightweight one (Ascon), and to measure what all this costs on a small microcontroller. The main contributions are:
+\begin{itemize}
+\item a complete OTA protocol that combines ML-KEM-512, ML-DSA-44, HKDF-SHA-256 and an AEAD cipher, with a signed cipher selector and an anti-rollback counter;
+\item a streaming implementation that decrypts and flashes the image in 1\,KiB pieces, so the board never holds the whole image in RAM;
+\item hardware tests of the four attacks, run against the unprotected and the protected system;
+\item five-run measurements that compare AES-GCM and Ascon on the same board and the same firmware.
+\end{itemize}
+
+\section{Related Work}
+The IETF's firmware update architecture for IoT devices (RFC~9019) lists the properties a good update mechanism should have. These include authenticating the image and its metadata, protecting it against replay and rollback, and making sure a failed update does not leave a device unusable~\cite{rfc9019}. Our design follows that outline in a small form: a signed manifest, a version check against stored state, and writing into an inactive partition.
+
+NIST finalized the first post-quantum standards in August 2024. FIPS~203 specifies the ML-KEM key-encapsulation mechanism, whose smallest parameter set is ML-KEM-512~\cite{fips203}. FIPS~204 specifies the ML-DSA signature scheme~\cite{fips204}. We use ML-KEM-512 and ML-DSA-44, the smallest parameter sets, because they fit a constrained device best.
+
+For bulk encryption we compare two authenticated ciphers. AES-GCM~\cite{sp80038d} is the common choice, and the ESP32 has an AES hardware block. Ascon was selected by NIST for lightweight cryptography and standardized as Ascon-AEAD128 in SP~800-232 in August 2025~\cite{sp800232,ascon}. The ESP32 has no Ascon hardware, so this comparison shows what a software lightweight cipher costs next to a hardware-accelerated one. Session keys come from HKDF~\cite{rfc5869} and the image hash uses SHA-256~\cite{fips180}.
+
+A common way to build a secure update is to rely on TLS for the whole channel. We deliberately did not, for two reasons. First, TLS certificates and handshakes in current deployments mostly use RSA or elliptic-curve algorithms, which a large quantum computer would break, and post-quantum TLS support on a small ESP32 is not something we could count on. Second, protecting the image and its metadata directly, as RFC~9019 recommends, means the update stays trustworthy even if it is stored on or fetched through an untrusted server. The price is that we had to design and test the protocol ourselves, which is why this paper spends so much time on the attack tests.
+
+\section{System Design}
+\subsection{Threat Model}
+We assume an attacker who controls the local network. They can read every packet, drop or delay packets, replay recorded messages, and run their own server that the board might connect to. They can also offer the board any file, including genuine old firmware. We assume they cannot read the publisher's private key on the server laptop, cannot modify the public key already stored in the board's flash, and do not have physical access to the board. These are the same four capabilities used in the Phase 2 attacks: reading traffic, supplying a malicious image, replaying an old image and modifying an image in transit.
+
+\subsection{Architecture}
+The system has two parts, shown in Fig.~\ref{fig:arch}. A Python server on a laptop holds the firmware image and the publisher's ML-DSA-44 private key. The ESP32 holds the matching public key in its flash. They talk over ordinary HTTP on the local Wi-Fi network, so all protection comes from the application-layer protocol and nothing from the transport. The OTA code runs in a FreeRTOS task on core~1 with a 64\,KB stack and writes the new image into the inactive OTA partition, so the running firmware stays intact until the new one has been fully checked.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.95\columnwidth]{architecture.png}
+\caption{Messages exchanged during one update. Sizes are those of the real messages.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Authenticated Key Establishment}
+The board creates an ML-KEM-512 key pair and sends its public key with a 32-byte random nonce (832 bytes in total). The server encapsulates a shared secret to that key and replies with the 768-byte KEM ciphertext and an ML-DSA-44 signature. The signature covers a fixed domain string, the nonce, the board's public key and the ciphertext. The board verifies it \emph{before} it decapsulates anything. An attacker who sits between the two therefore cannot substitute their own key material, and cannot replay an old reply, because the board's fresh nonce is inside the signed data.
+
+Two design choices are worth explaining. The server is authenticated by a signature and not by the KEM alone, because ML-KEM by itself only gives the board a shared secret with \emph{somebody}. Without the signature, an attacker could answer the handshake and the board would happily derive a key with them. Checking the signature before decapsulation also means the board never spends effort or memory on a reply from an unauthenticated source.
+
+\subsection{Signed Manifest and Cipher Selection}
+Next the board downloads a 48-byte manifest and its signature. The manifest holds a magic string (\texttt{ESPOTA2}), a one-byte cipher identifier (1 for AES-256-GCM, 2 for Ascon-AEAD128), the firmware version, the plaintext length and the SHA-256 hash of the plaintext image. The signature uses its own context string, so a handshake signature cannot be reused as a manifest signature. Because the cipher byte is signed, a network attacker cannot make the device fall back to a different cipher.
+
+Only after the manifest is verified does the board derive the key with HKDF-SHA-256. The label depends on the cipher, giving a 32-byte key for AES-GCM and a 16-byte key for Ascon. The encrypted package is a nonce (12 bytes for AES-GCM, 16 for Ascon), the ciphertext and a 16-byte tag. The associated data is a per-cipher domain string followed by the manifest, which ties every ciphertext to the exact manifest that was signed.
+
+\subsection{Verification and Commit Order}
+The board accepts an update only if every check passes, in this order: the handshake signature, the manifest signature, a version strictly greater than the accepted version in NVS, the package length, the AEAD tag, and finally the SHA-256 of the decrypted image against the manifest. The image is decrypted in 1\,KiB chunks and written to the inactive partition as it arrives, so the tag and the hash can only be checked once the whole image has been received. If either fails, the update is aborted and the boot partition is not changed. If both pass, the boot partition is switched and the new version is stored as pending in NVS. It becomes the accepted version only after the new firmware has booted, which keeps a bad image from locking the counter at a version that never ran.
+
+\subsection{Implementation}
+The receiver is an Arduino sketch for the ESP32 (Arduino core 3.3.12, mbedTLS~3.x). ML-KEM-512 comes from the PQCMicro library and ML-DSA-44 from the mldsa-esp32 library. AES-GCM and SHA-256 use mbedTLS through its streaming calls. HKDF is built from the mbedTLS HMAC functions. Ascon-AEAD128 is a streaming decryptor we wrote on top of the Ascon reference permutations in C. We checked the Python version used on the server against the reference C code byte for byte. A single binary contains both ciphers.
+
+\section{Test Plan}
+\subsection{Test Bed}
+All tests used one ESP32 DevKit (ESP32-D0WD-V3, 240\,MHz, 4\,MB flash) on a home Wi-Fi network and a Windows laptop running the Python server and Wireshark. The firmware image was 1{,}064{,}352 bytes, which is the receiver itself, so a finished update restarts into the same program. For repeated runs the server offered version~5 while the board stayed at version~4. The board drops an unconfirmed pending version at start-up, so the same update could be repeated.
+
+\subsection{Procedure and Pass Criteria}
+The server has a command console and a set of test modes, so each attack was created by changing a mode and starting a normal update from the board, with no change to the board's firmware. A test passes if the board prints a rejection message that names the correct reason, the firmware version and NVS state are unchanged afterwards, and no reboot into new code takes place. For the benign case (no attack) the pass criterion is that the board prints a success message and restarts. We also checked that a correct update works with both ciphers, since an attack test is not meaningful if the legitimate update fails.
+
+\subsection{Attack Tests}
+We repeated the four Phase 2 attacks. In each case we first record what happened against the unprotected system, then what happens with the protected one.
+\begin{enumerate}
+\item \textbf{Eavesdropping.} Capture the download in Wireshark, follow the TCP stream and search it for a text string that we know is inside the image.
+\item \textbf{Malicious firmware.} Start the server with a freshly generated ML-DSA key pair that the board does not know, serving a modified image as version~5.
+\item \textbf{Rollback.} Have the server send an older version with a valid signature from the real publisher key.
+\item \textbf{Tampering.} Have the server alter the encrypted package, once with AES-GCM and once with Ascon.
+\end{enumerate}
+After each test we typed the status command on the board and checked the running version, the accepted version in NVS, any pending version and the running partition.
+
+In addition, a PC self-test client runs 30 attack scenarios against the server code, covering both ciphers. They include a bad handshake signature, a bad KEM ciphertext, a wrong key, a bad manifest signature, a modified manifest, a bad tag, modified firmware, wrong associated data, a wrong hash, a short package, a rollback, a wrong cipher byte and a cipher swap. All 30 were rejected as expected. These PC tests are a supporting check only, and the hardware results below are what we report as evidence.
+
+\subsection{Interrupted Update}
+In an earlier build that supported AES-GCM only, we cut the power while the board was still downloading, after about 524{,}288 of 1{,}059{,}168 bytes. We did not repeat this on the final two-cipher build.
+
+\subsection{Performance Measurements}
+We ran a script on the laptop that selects the cipher on the server, sends the update command over the serial port, records the board's own timing output and then alternates the cipher on the next run. There were five runs per cipher, ten in total, with no power cycle or other change in between. The board times its own steps with its microsecond clock. We report the mean and sample standard deviation. The six measurements are key exchange time, signature verification time, decryption time, total update time, compiled binary size and free heap.
+
+\subsection{Reproducibility}
+Everything needed to repeat the tests is in the project files: the server with its test modes, the receiver sketch, the Ascon streaming code and its comparison against the reference implementation, the PC self-test, and the script that drives the five-run measurement. The raw serial log of every measured run and the CSV produced from them are kept next to the results, so each number in Table~\ref{tab:perf} can be traced back to a log file.
+
+\section{Results}
+\subsection{Attack Results}
+Table~\ref{tab:attacks} gives the result for each attack, and Fig.~\ref{fig:evidence} shows the evidence. Against the unprotected system every attack worked. Against the protected one none did. After every test the board reported the same state: running version~4, accepted version~4, nothing pending, and still running from the same partition.
+
+\begin{table*}[!t]
+\centering
+\caption{D4.1: The four attacks against the unprotected (Phase 2) and the protected system}
+\label{tab:attacks}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.09\textwidth}>{\raggedright\arraybackslash}p{0.21\textwidth}>{\raggedright\arraybackslash}p{0.27\textwidth}>{\raggedright\arraybackslash}p{0.20\textwidth}>{\raggedright\arraybackslash}p{0.12\textwidth}@{}}
+\toprule
+\textbf{Attack} & \textbf{Unprotected system (Phase 2)} & \textbf{Protected system (this work)} & \textbf{What stopped it} & \textbf{Evidence}\\
+\midrule
+Eavesdropping &
+The 1{,}025{,}312-byte firmware crossed the network as readable bytes and could be read in a Wireshark TCP stream. &
+The same capture shows only random-looking bytes for a 1{,}064{,}380-byte package. Searching the stream for a text string that is inside the image found nothing. &
+Session key from ML-KEM-512 and HKDF, with the image encrypted by AES-256-GCM (Ascon-AEAD128 uses the same key flow). &
+Fig.~\ref{fig:evidence}(a)\\
+\addlinespace
+Malicious firmware &
+The board flashed an attacker's binary without any check and then printed ``HACKED BY ATTACKER!!'' on the serial port. &
+An attacker's server using its own signing keys and a modified image as version~5 was rejected after 294\,ms, before any firmware was downloaded: ``HANDSHAKE SIGNATURE INVALID''. &
+ML-DSA-44 signature checked against the public key stored on the board. &
+Fig.~\ref{fig:evidence}(b)\\
+\addlinespace
+Rollback &
+The board accepted an old image and went back to Firmware v1.0, because nothing checked the version. &
+A validly signed manifest for an older version was rejected after 245\,ms: ``ROLLBACK DETECTED''. &
+Signed version number compared with the accepted version in NVS (must be strictly greater). &
+Fig.~\ref{fig:evidence}(c)\\
+\addlinespace
+Tampering &
+Ten bytes were deleted from the image. It was flashed anyway, the next boot failed with a chip-ID mismatch and the board went into a boot loop. &
+A modified package was downloaded and decrypted in full, then rejected at the final check: ``AES-GCM AUTHENTICATION FAILED'' after 5.83\,s, and ``ASCON AUTHENTICATION FAILED'' after 7.42\,s. The boot partition was not switched. &
+AEAD tag (with the manifest as associated data) and the SHA-256 hash in the signed manifest. &
+Fig.~\ref{fig:evidence}(d), (e)\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{attack_evidence.png}
+\caption{Evidence for the protected system. (a) Wireshark stream of the encrypted download. (b)--(e) The board's serial output at the end of each rejected update.}
+\label{fig:evidence}
+\end{figure*}
+
+The timing of the rejections shows where each defence sits. The handshake and manifest checks reject the update within a few hundred milliseconds, before the 1\,MB download starts. Tampering with the ciphertext can only be detected after the whole package has been received and decrypted, so it costs the full download time. It does not cost safety, because nothing is committed until the tag and the hash both check out.
+
+\subsection{Performance Results}
+Table~\ref{tab:perf} lists the six required measurements. Both ciphers finished all ten runs successfully.
+
+\begin{table*}[!t]
+\centering
+\caption{D4.2: AES-256-GCM and Ascon-AEAD128 on the same board (mean $\pm$ standard deviation, 5 runs each)}
+\label{tab:perf}
+\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.26\textwidth}>{\raggedright\arraybackslash}p{0.17\textwidth}>{\raggedright\arraybackslash}p{0.17\textwidth}>{\raggedright\arraybackslash}p{0.31\textwidth}@{}}
+\toprule
+\textbf{Measurement} & \textbf{AES-256-GCM} & \textbf{Ascon-AEAD128} & \textbf{Note}\\
+\midrule
+Key exchange, ML-KEM-512 key generation + decapsulation (ms) & $16.1\pm0.0$ & $16.1\pm0.0$ & Does not depend on the cipher.\\
+Signature verification, handshake + manifest (ms) & $29.3\pm0.1$ & $29.3\pm0.1$ & 15.4\,ms + 13.9\,ms, same for both.\\
+Firmware decryption, 1{,}064{,}352 bytes (ms) & $653.1\pm0.9$ & $829.8\pm0.5$ & Ascon is 27\,\% slower.\\
+Total update time (ms) & $6{,}494.5\pm285.8$ & $8{,}098.2\pm485.0$ & About 6{,}665\,ms for Ascon without the server's encryption time (estimate).\\
+Compiled binary size (bytes) & \multicolumn{2}{c}{1{,}064{,}352 (both ciphers in one binary)} & 81.2\,\% of the 1{,}310{,}720-byte OTA partition.\\
+Free heap at start of update (bytes) & $146{,}118\pm189$ & $146{,}224\pm108$ & Taken from the board's own log.\\
+Lowest free heap during update (bytes) & median 105{,}056, minimum 67{,}892 & median 104{,}816, minimum 104{,}576 & AES dipped to 67{,}892 and 75{,}748 in two of five runs.\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Key exchange and signature verification take 16.1\,ms and 29.3\,ms. These are the post-quantum parts of the protocol, and they are tiny next to the whole update. The two ciphers differ in decryption: AES-GCM took 653.1\,ms and Ascon 829.8\,ms, so Ascon is about 177\,ms slower for this image. That matches expectations, because the ESP32 has an AES hardware block and Ascon runs in software. In a separate benchmark sketch from an earlier phase, 1\,MiB took 588\,ms to decrypt with AES-GCM and about 750\,ms with Ascon, which agrees with these ratios.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{ota_breakdown.png}
+\caption{Where the update time goes, as the mean of five runs for each cipher. ``Handshake + manifest'' includes the server's work.}
+\label{fig:breakdown}
+\end{figure}
+
+The total update time needs more care. The measured mean is 8.10\,s for Ascon against 6.49\,s for AES-GCM, but the handshake step takes 1{,}619\,ms with Ascon and only 186\,ms with AES-GCM. The reason is that our Python server encrypts the whole image with Ascon before it answers the handshake. In its own log this took about 1.3 to 1.6\,s. A real server would encrypt ahead of time. If we subtract the difference between the two handshake means (1{,}433\,ms), Ascon comes to about 6.67\,s, which is only 2.6\,\% above AES-GCM. This is an estimate based on the handshake timing rather than a separate measurement, so we report both figures.
+
+Individual runs varied mostly in the network steps. Total times ranged from 6.18 to 6.81\,s for AES-GCM and from 7.36 to 8.58\,s for Ascon, while the decryption time moved by less than 2\,ms between runs of the same cipher. The scatter in the totals therefore comes from the Wi-Fi link and the server, and not from the cryptography on the board.
+
+Fig.~\ref{fig:breakdown} also shows that encryption is not what dominates. Writing to flash alone takes about 3.3\,s per update, roughly half of the total, and downloading takes about one second. The faster cipher therefore changes the total by well under a second.
+
+The compiled binary is 1{,}064{,}352 bytes and contains both ciphers, so the two columns of the table share one value. The earlier AES-only receiver compiled to 1{,}059{,}020 bytes, so adding Ascon cost roughly 5\,kB of flash, although that older build was not identical in every other respect. The image fits in the 1{,}310{,}720-byte OTA partition with about 246\,kB to spare.
+
+On memory, both ciphers start with about 146\,kB free. Ascon stayed at about 105\,kB at its lowest point in every run. AES-GCM did too in three runs, but it fell to 67.9\,kB and 75.7\,kB in the other two. We did not find the reason. We suspect it depends on how network buffers fill up, which varies with timing, but we did not test that. The result does not show that either cipher needs less memory.
+
+\section{Discussion}
+\subsection{Security}
+Each attack is stopped by a different check, and the order of the checks matters. The ML-DSA signature on the handshake rejects an unknown server before any key is derived or any firmware is downloaded. The signed manifest binds the version, the length, the cipher and the plaintext hash to the publisher. The AEAD tag and the hash catch any change to the ciphertext, and the NVS counter blocks replays of validly signed old images. Authenticating the handshake and the manifest with ML-DSA, and agreeing keys with ML-KEM, means these protections do not rely on RSA or elliptic curves, which a large quantum computer could break.
+
+The tampering test also exposes the main weakness of streaming. Because the image is decrypted and written while it downloads, a modified package is only caught at the end, after about 1\,MB of flash has been written to the inactive partition. That does not harm the running firmware, but it wastes time and wears the flash.
+
+\subsection{Key Management in Practice}
+Pinning the public key in the firmware has a practical consequence that we met during testing. For the malicious-firmware test we generated a second key pair for the attacker. When the real publisher keys were accidentally overwritten, the server could no longer produce signatures that the deployed board accepted, and every legitimate update was rejected until a new key pair was generated and the board was re-flashed over USB with the matching public key. That is the intended behaviour, since the board trusts only the one key it was built with, but it also shows that losing or replacing the signing key means every device must be re-flashed over USB. A production system would need a key backup procedure and ideally a way to rotate keys that is itself signed.
+
+\subsection{Performance}
+Post-quantum cryptography is affordable on this board. The ML-KEM and ML-DSA operations together take about 45\,ms. The choice of cipher matters much less than we first expected. With hardware AES the decryption step is 177\,ms faster, but over the whole update that is a few percent once the server-side cost is removed. If a device had no AES hardware, Ascon would be a sensible option, and the AES hardware only becomes decisive for faster links or flash.
+
+\subsection{Limitations}
+These results come from a prototype and have clear limits.
+\begin{itemize}
+\item The link is plain HTTP. The manifest is signed but not encrypted, so an observer can still see the version, the image size and the hash, and can see that an update is taking place.
+\item The anti-rollback counter is in NVS, not in eFuses, and secure boot and flash encryption are off. An attacker with physical access to the board could change them.
+\item The private signing key sits on the server laptop and not in a hardware security module.
+\item Only five runs per cipher were taken on one board and one network, and the AES heap minimum varied between runs.
+\item The Ascon server time distorts the total update time as described above.
+\item The attack tests ran once each on the final build. The Ascon build was tested on the board for tampering only. The other attacks used AES, and the rest of the Ascon scenarios were covered by the PC self-test.
+\item We tested only one power cut, on the earlier AES-only build.
+\item The firmware keeps a developer reset command, which has to be disabled in a release build.
+\end{itemize}
+
+\section{Impact}
+Updating devices over the air is useful only if the update path is at least as trustworthy as the device itself. This work shows that a modest microcontroller can carry the full chain of authenticated key exchange, signed metadata, authenticated encryption and rollback protection, and that the post-quantum parts add well under 50\,ms to an update that takes several seconds. That matters for products that stay in the field for many years, such as industrial sensors or building controllers, because their update keys should still be safe when quantum computers arrive.
+
+The comparison between AES-GCM and Ascon is also useful for designers. On hardware that has AES acceleration, AES-GCM is the faster choice, but the penalty for Ascon is small compared with the flash write time, so a design without AES hardware could pick Ascon without a large cost. A production system would still need TLS or a similar transport, eFuse-based anti-rollback, secure boot and a protected signing key.
+
+\section{Conclusion}
+We built and tested an OTA update system for the ESP32 that uses ML-KEM-512 and ML-DSA-44 for key exchange and authentication, HKDF-SHA-256 for key derivation, and either AES-256-GCM or Ascon-AEAD128 for the image. The four attacks that worked against our unprotected Phase 2 system were all rejected on real hardware, and the board kept running its original firmware. Averaged over five runs, decryption took 653.1\,ms with AES-GCM and 829.8\,ms with Ascon, and a full update took 6.49\,s and 8.10\,s (about 6.7\,s for Ascon without the server's encryption time). Future work includes TLS, eFuse anti-rollback, secure boot and flash encryption, testing power cuts at more points, and more runs on more boards.
+
+\balance
+\begin{thebibliography}{00}
+\bibitem{rfc9019} B.~Moran, H.~Tschofenig, D.~Brown and M.~Meriac, ``A Firmware Update Architecture for Internet of Things,'' RFC~9019, IETF, Apr. 2021.
+\bibitem{fips203} National Institute of Standards and Technology, ``Module-Lattice-Based Key-Encapsulation Mechanism Standard,'' FIPS~203, Aug. 2024.
+\bibitem{fips204} National Institute of Standards and Technology, ``Module-Lattice-Based Digital Signature Standard,'' FIPS~204, Aug. 2024.
+\bibitem{sp80038d} M.~Dworkin, ``Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC,'' NIST SP~800-38D, Nov. 2007.
+\bibitem{sp800232} National Institute of Standards and Technology, ``Ascon-Based Lightweight Cryptography Standards for Constrained Devices: Authenticated Encryption, Hash, and Extendable Output Functions,'' NIST SP~800-232, Aug. 2025.
+\bibitem{ascon} C.~Dobraunig, M.~Eichlseder, F.~Mendel and M.~Schl\"affer, ``Ascon v1.2: Lightweight Authenticated Encryption and Hashing,'' \emph{J. Cryptology}, vol.~34, no.~3, art.~33, 2021.
+\bibitem{rfc5869} H.~Krawczyk and P.~Eronen, ``HMAC-based Extract-and-Expand Key Derivation Function (HKDF),'' RFC~5869, May 2010.
+\bibitem{fips180} National Institute of Standards and Technology, ``Secure Hash Standard (SHS),'' FIPS~180-4, Aug. 2015.
+\end{thebibliography}
+\end{document}

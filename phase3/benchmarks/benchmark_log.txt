@@ -1,0 +1,48 @@
+
+=========== BENCHMARK START ===========
+Chip ESP32-D0WD-V3 rev 301 | 240 MHz | flash 4194304 B | free heap 258544 B
+Sketch size 337248 B | OTA partition space 1310720 B
+
+--- ML-KEM-512 (PQCMicro) ---
+MLKEM512_keygen                    n=10  avg       5.87  min       5.78  max       6.42 ms
+CSV,MLKEM512_keygen,10,5.866,5.784,6.424
+MLKEM512_encaps                    n=10  avg       6.80  min       6.75  max       7.02 ms
+CSV,MLKEM512_encaps,10,6.805,6.754,7.024
+MLKEM512_decaps                    n=10  avg       8.27  min       8.24  max       8.45 ms
+CSV,MLKEM512_decaps,10,8.269,8.242,8.448
+Shared secrets matched in all runs: YES
+
+--- ML-DSA-44 (mldsa-esp32) ---
+MLDSA44_keygen                     n=5   avg      12.82  min      12.63  max      13.11 ms
+CSV,MLDSA44_keygen,5,12.822,12.626,13.111
+MLDSA44_sign_48B                   n=10  avg      38.71  min      18.78  max     118.44 ms
+CSV,MLDSA44_sign_48B,10,38.706,18.784,118.437
+MLDSA44_sign_1632B                 n=10  avg      52.99  min      19.92  max     120.62 ms
+CSV,MLDSA44_sign_1632B,10,52.995,19.921,120.617
+MLDSA44_verify_48B_manifest        n=20  avg      13.43  min      13.41  max      13.45 ms
+CSV,MLDSA44_verify_48B_manifest,20,13.425,13.407,13.451
+MLDSA44_verify_1632B_handshake     n=20  avg      14.53  min      14.51  max      14.53 ms
+CSV,MLDSA44_verify_1632B_handshake,20,14.525,14.508,14.534
+All genuine signatures verified: YES | tampered signature rejected: YES
+
+--- HKDF-SHA-256 ---
+HKDF_SHA256_32B                    n=200 avg       0.28  min       0.28  max       0.52 ms
+CSV,HKDF_SHA256_32B,200,0.279,0.275,0.517
+
+--- Bulk throughput, 1 MiB (same 1 KiB chunking as the OTA loop) ---
+SHA256_1MiB                             100 ms for 1048576 B  =>   10.01 MiB/s
+CSV,SHA256_1MiB,1,99.854,99.854,10.015
+AES256GCM_encrypt_1MiB                  588 ms for 1048576 B  =>    1.70 MiB/s
+CSV,AES256GCM_encrypt_1MiB,1,588.492,588.492,1.699
+AES256GCM_decrypt_1MiB                  588 ms for 1048576 B  =>    1.70 MiB/s
+CSV,AES256GCM_decrypt_1MiB,1,588.388,588.388,1.700
+ASCON128_encrypt_1MiB                   746 ms for 1048576 B  =>    1.34 MiB/s
+CSV,ASCON128_encrypt_1MiB,1,745.826,745.826,1.341
+ASCON128_decrypt_1MiB                   749 ms for 1048576 B  =>    1.34 MiB/s
+CSV,ASCON128_decrypt_1MiB,1,748.591,748.591,1.336
+Ascon round trip ok: YES
+
+--- Memory ---
+Free heap before 258544 B | now 258068 B | minimum ever 127756 B | largest block 110580 B
+Benchmark task stack never used (high-water): 29896 bytes
+=========== BENCHMARK DONE (send 'B' to repeat) ===========

@@ -1,0 +1,77 @@
+
+===== ML-KEM + ML-DSA + AEAD (AES-GCM / Ascon) SECURE OTA =====
+[MEM] start: free heap 145832 B | min free heap 67892 B | largest block 45044 B
+[1/6] Generating ML-KEM-512 key pair...
+[2/6] POST /handshake (nonce + ML-KEM public key = 832 bytes)...
+      HTTP status: 200
+[3/6] Verifying handshake ML-DSA-44 signature...
+      Handshake signature verification result: 0
+      PASS: publisher authenticated
+[4/6] ML-KEM-512 decapsulation...
+[5/6] Downloading + verifying signed manifest...
+      Manifest signature verification result: 0
+      PASS: Manifest signature verified
+      Cipher (signed): 1 = AES-256-GCM
+      Offered version: 5 | accepted version: 4 | plain size: 1064352 B
+      Session key SHA-256 fingerprint: 8f8d3cdc3e363a491f14ec58d18efe463d1df610797f43fb91e692a79f0f55f6
+[6/6] Downloading encrypted firmware (AES-256-GCM)...
+      65536 / 1064352 bytes decrypted+written
+      131072 / 1064352 bytes decrypted+written
+      196608 / 1064352 bytes decrypted+written
+      262144 / 1064352 bytes decrypted+written
+      327680 / 1064352 bytes decrypted+written
+      393216 / 1064352 bytes decrypted+written
+      458752 / 1064352 bytes decrypted+written
+      524288 / 1064352 bytes decrypted+written
+      589824 / 1064352 bytes decrypted+written
+      655360 / 1064352 bytes decrypted+written
+      720896 / 1064352 bytes decrypted+written
+      786432 / 1064352 bytes decrypted+written
+      851968 / 1064352 bytes decrypted+written
+      917504 / 1064352 bytes decrypted+written
+      983040 / 1064352 bytes decrypted+written
+      1048576 / 1064352 bytes decrypted+written
+      PASS: AES-256-GCM authentication tag verified
+      PASS: plaintext firmware SHA-256 matches signed manifest
+[MEM] end: free heap 145656 B | min free heap 67892 B | largest block 45044 B
+[MEM] OTA task stack high-water mark: 39064 bytes never used
+------------- TIMING (ms) -------------
+ML-KEM-512 key generation      :       6.7
+Handshake HTTP (net + server)  :     106.9
+ML-DSA-44 verify (handshake)   :      15.2
+ML-KEM-512 decapsulation       :       9.4
+HKDF-SHA-256                   :     0.695
+Manifest + signature download  :      52.5
+ML-DSA-44 verify (manifest)    :      13.9
+Firmware network wait/read     :    1403.3
+Firmware decrypt (sum)          :     653.5
+SHA-256 (sum)                  :     115.0
+Flash write (sum)              :    3260.9
+Finalize (tag+hash+Update.end) :     228.2
+TOTAL OTA duration             :    6678.0
+---------------------------------------
+=========================================
+OTA RESULT: SUCCESS - AES-256-GCM ENCRYPTED + AUTHENTICATED OTA COMPLETE
+Plain firmware 1064352 B, encrypted package 1064380 B (+28 B overhead)
+Restarting into the new firmware...
+=========================================
+ets Jul 29 2019 12:21:46
+
+rst:0xc (SW_CPU_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)
+configsip: 0, SPIWP:0xee
+clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00
+mode:DIO, clock div:1
+load:0x3fff0030,len:4640
+load:0x40078000,len:15592
+load:0x40080400,len:3164
+entry 0x4008059c
+
+===== SECURE PQ OTA RECEIVER =====
+Receiver firmware version: 4
+LED pattern for firmware v4: DOUBLE pulse
+Accepted firmware version (NVS): 4
+Connecting to Wi-Fi...
+Wi-Fi connected
+ESP32 IP: 192.168.0.104
+Accepted version: 4
+Type U + Enter to begin encrypted OTA, H for help.

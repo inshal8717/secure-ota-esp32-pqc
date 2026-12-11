@@ -1,0 +1,5 @@
+variant,total_ms,firmware_bytes
+Insecure OTA,0,1043552
+SHA-256 OTA,0,1043552
+ML-DSA signed OTA,0,1043552
+PQ encrypted OTA (ML-KEM+ML-DSA+AES-GCM),0,1043552

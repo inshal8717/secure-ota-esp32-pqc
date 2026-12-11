@@ -1,0 +1,77 @@
+
+===== ML-KEM + ML-DSA + AEAD (AES-GCM / Ascon) SECURE OTA =====
+[MEM] start: free heap 146368 B | min free heap 143168 B | largest block 45044 B
+[1/6] Generating ML-KEM-512 key pair...
+[2/6] POST /handshake (nonce + ML-KEM public key = 832 bytes)...
+      HTTP status: 200
+[3/6] Verifying handshake ML-DSA-44 signature...
+      Handshake signature verification result: 0
+      PASS: publisher authenticated
+[4/6] ML-KEM-512 decapsulation...
+[5/6] Downloading + verifying signed manifest...
+      Manifest signature verification result: 0
+      PASS: Manifest signature verified
+      Cipher (signed): 2 = Ascon-AEAD128
+      Offered version: 5 | accepted version: 4 | plain size: 1064352 B
+      Session key SHA-256 fingerprint: 1764ee06ad625f8a43ee42f5d0f7f9c477d823f13014813ed9101ae5b729f6a6
+[6/6] Downloading encrypted firmware (Ascon-AEAD128)...
+      65536 / 1064352 bytes decrypted+written
+      131072 / 1064352 bytes decrypted+written
+      196608 / 1064352 bytes decrypted+written
+      262144 / 1064352 bytes decrypted+written
+      327680 / 1064352 bytes decrypted+written
+      393216 / 1064352 bytes decrypted+written
+      458752 / 1064352 bytes decrypted+written
+      524288 / 1064352 bytes decrypted+written
+      589824 / 1064352 bytes decrypted+written
+      655360 / 1064352 bytes decrypted+written
+      720896 / 1064352 bytes decrypted+written
+      786432 / 1064352 bytes decrypted+written
+      851968 / 1064352 bytes decrypted+written
+      917504 / 1064352 bytes decrypted+written
+      983040 / 1064352 bytes decrypted+written
+      1048576 / 1064352 bytes decrypted+written
+      PASS: Ascon-AEAD128 authentication tag verified
+      PASS: plaintext firmware SHA-256 matches signed manifest
+[MEM] end: free heap 145328 B | min free heap 104816 B | largest block 45044 B
+[MEM] OTA task stack high-water mark: 39064 bytes never used
+------------- TIMING (ms) -------------
+ML-KEM-512 key generation      :       6.7
+Handshake HTTP (net + server)  :    1050.0
+ML-DSA-44 verify (handshake)   :      15.6
+ML-KEM-512 decapsulation       :       9.4
+HKDF-SHA-256                   :     0.726
+Manifest + signature download  :      59.7
+ML-DSA-44 verify (manifest)    :      13.8
+Firmware network wait/read     :     854.1
+Firmware decrypt (sum)          :     829.5
+SHA-256 (sum)                  :     127.2
+Flash write (sum)              :    3284.9
+Finalize (tag+hash+Update.end) :     228.2
+TOTAL OTA duration             :    7357.0
+---------------------------------------
+=========================================
+OTA RESULT: SUCCESS - Ascon-AEAD128 ENCRYPTED + AUTHENTICATED OTA COMPLETE
+Plain firmware 1064352 B, encrypted package 1064384 B (+32 B overhead)
+Restarting into the new firmware...
+=========================================
+ets Jul 29 2019 12:21:46
+
+rst:0xc (SW_CPU_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)
+configsip: 0, SPIWP:0xee
+clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00
+mode:DIO, clock div:1
+load:0x3fff0030,len:4640
+load:0x40078000,len:15592
+load:0x40080400,len:3164
+entry 0x4008059c
+
+===== SECURE PQ OTA RECEIVER =====
+Receiver firmware version: 4
+LED pattern for firmware v4: DOUBLE pulse
+Accepted firmware version (NVS): 4
+Connecting to Wi-Fi...
+Wi-Fi connected
+ESP32 IP: 192.168.0.104
+Accepted version: 4
+Type U + Enter to begin encrypted OTA, H for help.
