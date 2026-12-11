@@ -1,6 +1,6 @@
 # Post-Quantum Secure OTA Firmware Updates for the ESP32
 
-**A group project** for CEN 455, Fundamentals of Security of Embedded Systems. This version was slightly improved over the original course submission and tested under different conditions.
+
 
 A secure over-the-air (OTA) firmware update system for the ESP32. The device checks that the update comes from the real publisher, receives the firmware encrypted, rejects tampered or old images, and keeps running its current firmware if anything fails. It uses **ML-KEM-512**, **ML-DSA-44**, **HKDF-SHA-256** and either **AES-256-GCM** or **Ascon-AEAD128**, chosen by a signed byte in the update manifest.
 
@@ -128,6 +128,7 @@ The board stays on the same binary during repeated tests and drops an unconfirme
 - Five runs per cipher on one board and one network; each attack test ran once on the final build. The Ascon build was tested for tampering on hardware; the other attacks used AES and the rest were covered by the PC self-test.
 - A power cut was tested once, on an earlier AES-only build.
 - The firmware has a developer reset command (`ALLOW_DEV_RESET`) that must be set to 0 for a release build.
+- **A group project** for Fundamentals of Security of Embedded Systems. This version was slightly improved over the original course submission and tested under different conditions. It could be improved further by testing different attacks or an a real industrial system.
 
 ## 8. Documents
 - IEEE-style paper: LaTeX source in `paper/`
