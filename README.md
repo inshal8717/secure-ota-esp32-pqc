@@ -99,7 +99,7 @@ secure/PHASE3_STEPS.md         the original Phase 3 run notes
 phase4/tools/                  five-run measurement script and key helper scripts
 phase4/logs/, phase4/*.csv/md  raw run logs and results
 phase3/                        Phase 3 serial logs and benchmark data
-paper/                         IEEE-style paper (LaTeX source and PDF)
+paper/                         IEEE-style paper (LaTeX source)
 docs/                          screenshots and the D3.2, D4.1, D4.2 documents
 ```
 No private keys or Wi-Fi credentials are in this repository (see `.gitignore`).
